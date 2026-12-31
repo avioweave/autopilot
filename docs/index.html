@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AvioWeave Autopilot demo</title>
+<meta name="description" content="Classical PID heading/altitude/airspeed hold and ILS glideslope intercept flying a real AI aircraft through climb, cruise, descend and approach -- live three.js demo using the real control laws.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="AvioWeave Autopilot">
+<meta property="og:description" content="Classical PID flight-control laws flying a real AI aircraft pattern -- live three.js demo using the real exported hold modes.">
+<meta property="og:url" content="https://avioweave.github.io/autopilot/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="AvioWeave Autopilot">
+<meta name="twitter:description" content="Classical PID flight-control laws flying a real AI aircraft pattern -- live three.js demo.">
+<link rel="stylesheet" href="demo.css">
+<link rel="icon" type="image/svg+xml" href="./icon.svg">
+</head>
+<body>
+<header>
+  <h1>AvioWeave Autopilot <small>demo</small></h1>
+  <p class="lede">A classical PID flight-control library, not a visual asset -- this page runs the real
+    exported <code>Navigator</code>/<code>HeadingHold</code>/<code>AltitudeHold</code>/<code>AirspeedHold</code>/
+    <code>GlideslopeHold</code> control laws from <code>src/</code> every tick and renders the resulting
+    aircraft pattern in three.js. <a href="https://github.com/avioweave/autopilot#readme">How to use it</a></p>
+</header>
+<main>
+  <figure class="view" id="view">
+    <canvas id="scene" tabindex="0" aria-label="3D view of one AI aircraft flying a climb/cruise/descend/approach pattern using the real PID control laws"></canvas>
+    <output id="hud" class="hud"></output>
+  </figure>
+  <aside class="side">
+    <fieldset class="grp">
+      <legend>Simulation</legend>
+      <label class="row"><button type="button" id="restartBtn">Restart pattern</button></label>
+      <label>Time scale <input type="range" id="timeScale" min="1" max="20" step="1" value="6"> <span id="timeScaleOut"></span>x</label>
+      <label class="row"><input type="checkbox" id="traceToggle" checked> <span>Show flown path</span></label>
+      <label class="row"><input type="checkbox" id="followToggle" checked> <span>Camera follows aircraft</span></label>
+    </fieldset>
+    <fieldset class="grp">
+      <legend>What this proves</legend>
+      <p class="note">The aircraft on the left flies a 4-waypoint climb/cruise/descend plan then intercepts
+        an ILS glideslope and lands, sequenced entirely by <code>Navigator</code> (<code>src/navigator.ts</code>)
+        calling the real PID hold modes in <code>src/control.ts</code> -- the same code proven to converge in
+        <code>src/control.test.ts</code>'s unit tests, not a scripted animation.</p>
+    </fieldset>
+    <fieldset class="grp">
+      <legend>Telemetry</legend>
+      <dl id="telemetry" class="telemetry"></dl>
+    </fieldset>
+  </aside>
+</main>
+<footer>
+  <p>Part of the <a href="https://github.com/avioweave">AvioWeave</a> family.
+    <a href="https://github.com/avioweave/autopilot">Source</a></p>
+</footer>
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.min.js"
+  }
+}
+</script>
+<script type="module" src="demo.js"></script>
+</body>
+</html>

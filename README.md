@@ -44,4 +44,65 @@ the org already has real cockpit/instrument-panel work to ground it in.
 
 ## Status
 
-Scaffold only as of 2026-12-31. See `avioweave/avioweave` tracker.
+v1 shipped 2026-12-31: `src/control.ts` (PID heading/altitude/airspeed hold + ILS glideslope/
+localizer intercept, with anti-windup), `src/navigator.ts` (phase sequencer: climb -> cruise ->
+descend -> approach -> complete) and `src/traffic.ts` (spawn/stagger multiple AI aircraft +
+basic same-route separation check) are real, tested TypeScript, not a scaffold. `src/residual.ts`
+is the documented extension point from (4) above — it throws on use and is NOT implemented; it's
+blocked on `avioweave/minds` landing first. See `avioweave/avioweave` tracker.
+
+## Install / build / test
+
+```sh
+npm install
+npm test          # vitest — unit tests proving PID convergence/stability + phase sequencing
+npm run typecheck  # tsc --noEmit
+npm run build      # tsup -> dist/ (ESM + CJS + .d.ts), one entry per src/ module
+```
+
+## Usage
+
+```ts
+import { HeadingHold, AltitudeHold, AirspeedHold, GlideslopeHold } from '@avioweave/autopilot/control';
+import { Navigator } from '@avioweave/autopilot/navigator';
+import { TrafficManager } from '@avioweave/autopilot/traffic';
+
+const hold = new HeadingHold();
+const bankDeg = hold.update(/* targetHeadingDeg */ 90, /* currentHeadingDeg */ 60, /* dt seconds */ 0.1);
+
+const nav = new Navigator({
+  waypoints: [
+    { id: 'DEP', headingDeg: 90, altitudeFt: 4000, airspeedKt: 130, distanceNm: 8 },
+    { id: 'TOD', headingDeg: 90, altitudeFt: 1200, airspeedKt: 100, distanceNm: 10 },
+  ],
+  approach: { courseDeg: 90, thresholdAltitudeFt: 0 },
+});
+const command = nav.update(aircraftState, dt); // -> { phase, bankDeg, verticalSpeedFpm, throttle, ... }
+
+const traffic = new TrafficManager({ minSeparationNm: 3 });
+traffic.spawn({ id: 'AW1', plan, departureOffsetSec: 0 });
+traffic.update(dt, (id, state, cmd) => /* your sim's own flight-dynamics integration */ nextState);
+```
+
+`Navigator`/`TrafficManager` are deliberately plant-agnostic: they compute commands from the
+PID control laws, but integrating those commands into an actual position/attitude is left to the
+caller (the real sim's flight physics, or a simple plant like the ones `src/*.test.ts` and the
+`docs/` demo use).
+
+## Live demo
+
+https://avioweave.github.io/autopilot/ — two AI aircraft fly a real climb/cruise/descend/ILS-
+approach pattern in three.js, driven every tick by the actual compiled `Navigator`/`TrafficManager`/
+hold-mode code (not a scripted animation). Source: `docs/index.html` + `docs/demo.js`.
+
+### Updating the demo after a src/ change
+
+The demo imports a built copy of the library (plain ESM, no bundler needed for GitHub Pages):
+
+```sh
+npm run build
+cp dist/*.js dist/*.js.map docs/src/
+```
+
+`docs/vendor/three.module.min.js` is vendored three.js (same copy used by sibling repos'
+demos, see `docs/vendor/three-LICENSE`).

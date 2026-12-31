@@ -1,0 +1,65 @@
+{
+  "name": "@avioweave/autopilot",
+  "description": "Classical-control-first flight automation for AvioWeave AI aircraft: PID hold modes (heading, altitude, airspeed, glideslope intercept), flight-plan sequencing, and multi-aircraft traffic management.",
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/avioweave/autopilot.git"
+  },
+  "homepage": "https://github.com/avioweave/autopilot",
+  "bugs": {
+    "url": "https://github.com/avioweave/autopilot/issues"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./control": {
+      "types": "./dist/control.d.ts",
+      "import": "./dist/control.js",
+      "require": "./dist/control.cjs"
+    },
+    "./navigator": {
+      "types": "./dist/navigator.d.ts",
+      "import": "./dist/navigator.js",
+      "require": "./dist/navigator.cjs"
+    },
+    "./traffic": {
+      "types": "./dist/traffic.d.ts",
+      "import": "./dist/traffic.js",
+      "require": "./dist/traffic.cjs"
+    },
+    "./residual": {
+      "types": "./dist/residual.d.ts",
+      "import": "./dist/residual.js",
+      "require": "./dist/residual.cjs"
+    }
+  },
+  "scripts": {
+    "prepare": "npm run build",
+    "build": "tsup src/index.ts src/control.ts src/navigator.ts src/traffic.ts src/residual.ts --format esm,cjs --dts --clean --sourcemap",
+    "build:docs": "node scripts/build-docs.mjs",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "@vitest/coverage-v8": "^4.1.10",
+    "tsup": "^8.5.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.10"
+  }
+}
