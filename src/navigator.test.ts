@@ -138,3 +138,121 @@ describe('Navigator phase sequencing', () => {
     );
   });
 });
+
+describe('Navigator ATC-directed holding', () => {
+  it('requestHold switches phase to hold and resumes the prior phase after the requested laps', () => {
+    const nav = new Navigator(basicPlan);
+    const state: AircraftState = { headingDeg: 90, altitudeFt: 3000, airspeedKt: 140, distanceTraveledNm: 0 };
+    nav.update(state, 1); // establish 'climb' phase
+    expect(nav.getPhase()).toBe('climb');
+
+    nav.requestHold({ inboundCourseDeg: 90, legDurationSec: 10 }, state);
+    expect(nav.getPhase()).toBe('hold');
+
+    let bankActual = 0;
+    let vsActual = 0;
+    let sawResumed = false;
+    for (let i = 0; i < 2000 && !sawResumed; i++) {
+      const cmd = nav.update(state, 1);
+      bankActual += (cmd.bankDeg - bankActual) / 1.5;
+      vsActual += (cmd.verticalSpeedFpm - vsActual) / 4;
+      state.headingDeg = (((state.headingDeg + bankActual * 0.15) % 360) + 360) % 360;
+      state.altitudeFt += vsActual / 60;
+      if (cmd.phase !== 'hold') sawResumed = true;
+    }
+    expect(sawResumed).toBe(true);
+    expect(nav.getPhase()).toBe('climb');
+  });
+
+  it('is a no-op once the flight has completed', () => {
+    const { nav } = simulateFlight(basicPlan, 3600, 1);
+    expect(nav.getPhase()).toBe('complete');
+    nav.requestHold({ inboundCourseDeg: 90 }, { altitudeFt: 3000 });
+    expect(nav.getPhase()).toBe('complete');
+  });
+});
+
+describe('Navigator missed approach', () => {
+  /** A plan with a very short final-approach leg so the distance threshold
+   * is reached before GlideslopeHold can converge from a large initial
+   * deviation -- forcing a genuine missed approach rather than a normal
+   * landing. */
+  const tightPlan: FlightPlan = {
+    waypoints: [{ id: 'DEP', headingDeg: 90, altitudeFt: 3000, airspeedKt: 140, distanceNm: 5 }],
+    approach: { courseDeg: 90, thresholdAltitudeFt: 0 },
+  };
+
+  function simulateMissedApproach(plan: FlightPlan, seconds: number, options?: ConstructorParameters<typeof Navigator>[2]) {
+    const nav = new Navigator(plan, 0.3, options);
+    const state: AircraftState = {
+      headingDeg: 90,
+      altitudeFt: 3000,
+      airspeedKt: 140,
+      distanceTraveledNm: 0,
+      localizerDeviationDeg: 15, // large deviation the beam can't capture in one short leg
+      glideslopeDeviationDeg: 15,
+    };
+    let bankActual = 0;
+    let vsActual = 0;
+    const history: Array<{ phase: string; state: AircraftState }> = [];
+    for (let i = 0; i < seconds; i++) {
+      const cmd = nav.update(state, 1);
+      bankActual += (cmd.bankDeg - bankActual) / 1.5;
+      vsActual += (cmd.verticalSpeedFpm - vsActual) / 4;
+      state.airspeedKt += (cmd.throttle * 160 - state.airspeedKt) / 8;
+      if (cmd.phase === 'approach') {
+        state.localizerDeviationDeg = (state.localizerDeviationDeg ?? 0) + bankActual * 0.001;
+        state.glideslopeDeviationDeg = (state.glideslopeDeviationDeg ?? 0) + vsActual * 0.00003;
+      } else {
+        state.headingDeg = (((state.headingDeg + bankActual * 0.15) % 360) + 360) % 360;
+      }
+      state.altitudeFt = Math.max(0, state.altitudeFt + vsActual / 60);
+      state.distanceTraveledNm += state.airspeedKt / 3600;
+      history.push({ phase: cmd.phase, state: { ...state } });
+    }
+    return { nav, history };
+  }
+
+  it('goes missed, climbs to the missed-approach altitude, holds, then re-attempts the approach', () => {
+    const { history } = simulateMissedApproach(tightPlan, 1800, { missedApproachAltitudeFt: 4000, maxApproachAttempts: 1 });
+    const phasesSeen = new Set(history.map((h) => h.phase));
+    expect(phasesSeen.has('missed-approach')).toBe(true);
+    expect(phasesSeen.has('hold')).toBe(true);
+    // Re-enters approach a second time after the hold.
+    const approachRuns: number[] = [];
+    let wasApproach = false;
+    for (const h of history) {
+      if (h.phase === 'approach' && !wasApproach) approachRuns.push(1);
+      wasApproach = h.phase === 'approach';
+    }
+    expect(approachRuns.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('reports diverted once max approach attempts are exhausted', () => {
+    const { nav, history } = simulateMissedApproach(tightPlan, 3600, { missedApproachAltitudeFt: 3400, maxApproachAttempts: 0 });
+    expect(history.some((h) => h.phase === 'missed-approach' || h.phase === 'diverted')).toBe(true);
+    expect(nav.getMissedApproachAttempts()).toBeGreaterThanOrEqual(1);
+    // With zero retries allowed, a miss goes straight to diverted, never a second 'approach'.
+    expect(history[history.length - 1]!.phase).toBe('diverted');
+  });
+
+  it('lands normally (no missed approach) when the beam is already within tolerance', () => {
+    const nav = new Navigator(tightPlan, 5, { missedApproachToleranceDeg: 1 });
+    const state: AircraftState = {
+      headingDeg: 90,
+      altitudeFt: 1000,
+      airspeedKt: 140,
+      distanceTraveledNm: 0,
+      localizerDeviationDeg: 0.1,
+      glideslopeDeviationDeg: 0.1,
+    };
+    let lastPhase = '';
+    for (let i = 0; i < 400; i++) {
+      const cmd = nav.update(state, 1);
+      state.distanceTraveledNm += 140 / 3600;
+      lastPhase = cmd.phase;
+    }
+    expect(lastPhase).toBe('complete');
+    expect(nav.getMissedApproachAttempts()).toBe(0);
+  });
+});

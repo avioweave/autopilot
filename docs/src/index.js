@@ -3,24 +3,26 @@ import {
 } from "./chunk-I7W6DMJO.js";
 import {
   TrafficManager
-} from "./chunk-PJRCFIO2.js";
+} from "./chunk-WIWMNZCX.js";
 import {
   Navigator
-} from "./chunk-I4KVZN3Y.js";
+} from "./chunk-TPAUWFFD.js";
 import {
   AirspeedHold,
   AltitudeHold,
   GlideslopeHold,
   HeadingHold,
+  HoldingPatternHold,
   PidController,
   clamp,
   wrapHeadingErrorDeg
-} from "./chunk-WAVBLX65.js";
+} from "./chunk-JSWHK6FB.js";
 export {
   AirspeedHold,
   AltitudeHold,
   GlideslopeHold,
   HeadingHold,
+  HoldingPatternHold,
   Navigator,
   PidController,
   TrafficManager,

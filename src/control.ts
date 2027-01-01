@@ -330,3 +330,111 @@ export class GlideslopeHold {
     return { bankDeg: bank, verticalSpeedFpm: verticalSpeed, captured };
   }
 }
+
+// ---------------------------------------------------------------------------
+// Holding pattern (racetrack)
+// ---------------------------------------------------------------------------
+
+/** Which leg of the racetrack the hold is currently flying. */
+export type HoldLeg = 'outboundTurn' | 'outbound' | 'inboundTurn' | 'inbound';
+
+export interface HoldingPatternOptions {
+  /** Course flown on the inbound leg (toward the holding fix), degrees true. */
+  inboundCourseDeg: number;
+  /** Standard holds turn right; some procedures specify left-hand holds. */
+  turnDirection?: 'right' | 'left';
+  /** Length of the timed outbound/inbound straight legs, seconds (1 min below 14,000ft is standard). */
+  legDurationSec?: number;
+  maxBankDeg?: number;
+  /** Degrees of turn remaining below which a turn leg is considered complete. */
+  turnCompleteToleranceDeg?: number;
+}
+
+export interface HoldingPatternCommand {
+  /** Commanded bank angle, degrees, positive = roll right. */
+  bankDeg: number;
+  leg: HoldLeg;
+  /** Number of full racetracks (outbound + inbound) completed so far. */
+  lapsCompleted: number;
+}
+
+/**
+ * Classical racetrack holding pattern: turn outbound away from the fix,
+ * fly a timed outbound leg, turn back inbound, fly a timed inbound leg,
+ * repeat. Turns are commanded in a fixed direction (not "shortest path",
+ * unlike HeadingHold) because real holds always turn the same way every
+ * lap. This is heading/time based only -- it does not know the fix's
+ * actual position, matching the rest of this repo's plant-agnostic style
+ * (the caller's own flight-dynamics integration is what actually moves the
+ * aircraft); wind drift on the straight legs is a known simplification,
+ * see README.
+ */
+export class HoldingPatternHold {
+  readonly inboundCourseDeg: number;
+  readonly outboundCourseDeg: number;
+  readonly turnDirection: 'right' | 'left';
+  readonly legDurationSec: number;
+  readonly maxBankDeg: number;
+  readonly turnCompleteToleranceDeg: number;
+  // A hold always begins by turning away from the fix onto the outbound leg.
+  private leg: HoldLeg = 'outboundTurn';
+  private legElapsedSec = 0;
+  private lapsCompleted = 0;
+
+  constructor(options: HoldingPatternOptions) {
+    this.inboundCourseDeg = ((options.inboundCourseDeg % 360) + 360) % 360;
+    this.outboundCourseDeg = (this.inboundCourseDeg + 180) % 360;
+    this.turnDirection = options.turnDirection ?? 'right';
+    this.legDurationSec = options.legDurationSec ?? 60;
+    this.maxBankDeg = options.maxBankDeg ?? 25;
+    this.turnCompleteToleranceDeg = options.turnCompleteToleranceDeg ?? 3;
+  }
+
+  reset(): void {
+    this.leg = 'outboundTurn';
+    this.legElapsedSec = 0;
+    this.lapsCompleted = 0;
+  }
+
+  getLeg(): HoldLeg {
+    return this.leg;
+  }
+
+  getLapsCompleted(): number {
+    return this.lapsCompleted;
+  }
+
+  /** Degrees still to turn in `turnDirection` to reach `targetHeadingDeg`. */
+  private remainingTurnDeg(currentHeadingDeg: number, targetHeadingDeg: number): number {
+    const cur = ((currentHeadingDeg % 360) + 360) % 360;
+    const tgt = ((targetHeadingDeg % 360) + 360) % 360;
+    return this.turnDirection === 'right' ? (tgt - cur + 360) % 360 : (cur - tgt + 360) % 360;
+  }
+
+  update(currentHeadingDeg: number, dt: number): HoldingPatternCommand {
+    const sign = this.turnDirection === 'right' ? 1 : -1;
+
+    if (this.leg === 'outboundTurn' || this.leg === 'inboundTurn') {
+      const target = this.leg === 'outboundTurn' ? this.outboundCourseDeg : this.inboundCourseDeg;
+      const remaining = this.remainingTurnDeg(currentHeadingDeg, target);
+      if (remaining <= this.turnCompleteToleranceDeg) {
+        this.leg = this.leg === 'outboundTurn' ? 'outbound' : 'inbound';
+        this.legElapsedSec = 0;
+        if (this.leg === 'inbound') this.lapsCompleted += 1;
+        return { bankDeg: 0, leg: this.leg, lapsCompleted: this.lapsCompleted };
+      }
+      // Proportional roll-out as the turn nears completion, floored so the
+      // turn doesn't stall out arbitrarily close to the target heading.
+      const bank = sign * clamp(Math.max(remaining * 1.5, 8), 0, this.maxBankDeg);
+      return { bankDeg: bank, leg: this.leg, lapsCompleted: this.lapsCompleted };
+    }
+
+    // Straight legs: wings level, timed.
+    this.legElapsedSec += dt;
+    if (this.legElapsedSec >= this.legDurationSec) {
+      this.leg = this.leg === 'outbound' ? 'inboundTurn' : 'outboundTurn';
+      this.legElapsedSec = 0;
+    }
+    return { bankDeg: 0, leg: this.leg, lapsCompleted: this.lapsCompleted };
+  }
+}

@@ -4,6 +4,7 @@ import {
   AltitudeHold,
   GlideslopeHold,
   HeadingHold,
+  HoldingPatternHold,
   PidController,
   clamp,
   wrapHeadingErrorDeg,
@@ -267,5 +268,67 @@ describe('GlideslopeHold intercept', () => {
     const earlyAbsGs = Math.abs(history[50]!.gsDev);
     const lateAbsGs = Math.abs(history[history.length - 1]!.gsDev);
     expect(lateAbsGs).toBeLessThan(earlyAbsGs);
+  });
+});
+
+describe('HoldingPatternHold', () => {
+  /** Simple plant: commanded bank -> heading, same style as simulateHeadingPlant. */
+  function flyHold(hold: HoldingPatternHold, initialHeadingDeg: number, seconds: number, dt = 0.5) {
+    let heading = initialHeadingDeg;
+    let actualBank = 0;
+    const bankLagTau = 1.5;
+    const turnRatePerDegBank = 0.15;
+    const legs: string[] = [];
+    const banks: number[] = [];
+    const steps = Math.round(seconds / dt);
+    for (let i = 0; i < steps; i++) {
+      const cmd = hold.update(heading, dt);
+      actualBank += ((cmd.bankDeg - actualBank) / bankLagTau) * dt;
+      heading = (((heading + actualBank * turnRatePerDegBank * dt) % 360) + 360) % 360;
+      legs.push(cmd.leg);
+      banks.push(cmd.bankDeg);
+    }
+    return { legs, banks, hold };
+  }
+
+  it('starts by turning outbound, away from the inbound course', () => {
+    const hold = new HoldingPatternHold({ inboundCourseDeg: 90 });
+    expect(hold.getLeg()).toBe('outboundTurn');
+    expect(hold.outboundCourseDeg).toBe(270);
+  });
+
+  it('turns right by default (positive bank while turning)', () => {
+    const hold = new HoldingPatternHold({ inboundCourseDeg: 90, legDurationSec: 10 });
+    const { banks } = flyHold(hold, 90, 5);
+    expect(banks.some((b) => b > 0)).toBe(true);
+    expect(banks.every((b) => b >= -1e-9)).toBe(true);
+  });
+
+  it('turns left when configured, and never exceeds maxBankDeg', () => {
+    const hold = new HoldingPatternHold({ inboundCourseDeg: 90, turnDirection: 'left', maxBankDeg: 20 });
+    const { banks } = flyHold(hold, 90, 20);
+    expect(banks.some((b) => b < 0)).toBe(true);
+    expect(banks.every((b) => b <= 1e-9)).toBe(true);
+    for (const b of banks) expect(Math.abs(b)).toBeLessThanOrEqual(20 + 1e-6);
+  });
+
+  it('cycles outboundTurn -> outbound -> inboundTurn -> inbound and counts a completed lap', () => {
+    const hold = new HoldingPatternHold({ inboundCourseDeg: 90, legDurationSec: 20 });
+    const { legs } = flyHold(hold, 90, 240, 0.5);
+    const seen = new Set(legs);
+    expect(seen.has('outboundTurn')).toBe(true);
+    expect(seen.has('outbound')).toBe(true);
+    expect(seen.has('inboundTurn')).toBe(true);
+    expect(seen.has('inbound')).toBe(true);
+    expect(hold.getLapsCompleted()).toBeGreaterThanOrEqual(1);
+  });
+
+  it('reset returns to the initial outboundTurn leg with zero laps', () => {
+    const hold = new HoldingPatternHold({ inboundCourseDeg: 90, legDurationSec: 10 });
+    flyHold(hold, 90, 120, 0.5);
+    expect(hold.getLapsCompleted()).toBeGreaterThan(0);
+    hold.reset();
+    expect(hold.getLeg()).toBe('outboundTurn');
+    expect(hold.getLapsCompleted()).toBe(0);
   });
 });

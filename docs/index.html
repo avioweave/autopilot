@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AvioWeave Autopilot demo</title>
-<meta name="description" content="Classical PID heading/altitude/airspeed hold and ILS glideslope intercept flying a real AI aircraft through climb, cruise, descend and approach -- live three.js demo using the real control laws.">
+<meta name="description" content="Classical PID heading/altitude/airspeed hold, ILS glideslope intercept, holding patterns, missed approaches and traffic conflict resolution flying real AI aircraft through climb, cruise, descend and approach -- live three.js demo using the real control laws.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="AvioWeave Autopilot">
-<meta property="og:description" content="Classical PID flight-control laws flying a real AI aircraft pattern -- live three.js demo using the real exported hold modes.">
+<meta property="og:description" content="Classical PID flight-control laws, holding patterns, missed approaches and traffic conflict resolution flying real AI aircraft -- live three.js demo using the real exported hold modes.">
 <meta property="og:url" content="https://avioweave.github.io/autopilot/">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="AvioWeave Autopilot">
-<meta name="twitter:description" content="Classical PID flight-control laws flying a real AI aircraft pattern -- live three.js demo.">
+<meta name="twitter:description" content="Classical PID flight-control laws, holding patterns, missed approaches and traffic conflict resolution -- live three.js demo.">
 <link rel="stylesheet" href="demo.css">
 <link rel="icon" type="image/svg+xml" href="./icon.svg">
 </head>
@@ -32,16 +32,23 @@
     <fieldset class="grp">
       <legend>Simulation</legend>
       <label class="row"><button type="button" id="restartBtn">Restart pattern</button></label>
+      <label class="row"><button type="button" id="goAroundBtn">Force go-around</button></label>
       <label>Time scale <input type="range" id="timeScale" min="1" max="20" step="1" value="6"> <span id="timeScaleOut"></span>x</label>
       <label class="row"><input type="checkbox" id="traceToggle" checked> <span>Show flown path</span></label>
       <label class="row"><input type="checkbox" id="followToggle" checked> <span>Camera follows aircraft</span></label>
     </fieldset>
     <fieldset class="grp">
       <legend>What this proves</legend>
-      <p class="note">The aircraft on the left flies a 4-waypoint climb/cruise/descend plan then intercepts
-        an ILS glideslope and lands, sequenced entirely by <code>Navigator</code> (<code>src/navigator.ts</code>)
+      <p class="note">Both aircraft fly a 4-waypoint climb/cruise/descend plan then intercept
+        an ILS glideslope and land, sequenced entirely by <code>Navigator</code> (<code>src/navigator.ts</code>)
         calling the real PID hold modes in <code>src/control.ts</code> -- the same code proven to converge in
-        <code>src/control.test.ts</code>'s unit tests, not a scripted animation.</p>
+        <code>src/control.test.ts</code>'s unit tests, not a scripted animation. AW2 departs close enough
+        behind AW1 to trip <code>TrafficManager</code>'s real separation check; watch it fly a holding
+        racetrack (<code>HoldingPatternHold</code>) until separation reopens, then resume its own plan --
+        genuine conflict *resolution*, not just a detection report. "Force go-around" kicks the
+        currently-established aircraft's localizer/glideslope deviation off the beam to trigger a real
+        missed approach: climb on the missed-approach course, hold over the fix, then re-attempt the
+        approach (or divert, after <code>maxApproachAttempts</code> misses).</p>
     </fieldset>
     <fieldset class="grp">
       <legend>Telemetry</legend>

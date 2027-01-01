@@ -45,6 +45,16 @@ interface ManagedAircraft {
 export interface TrafficManagerOptions {
   /** Minimum along-route separation (nm) enforced between aircraft sharing the same route/plan identity. */
   minSeparationNm?: number;
+  /**
+   * When true, a same-route separation violation is actually acted on: the
+   * trailing aircraft (the one with less `distanceTraveledNm`) is commanded
+   * into a one-lap holding pattern at its current heading/altitude via its
+   * own `Navigator.requestHold`, a basic classical conflict-resolution
+   * action rather than just a detection report. Default false so existing
+   * callers that only want `checkSeparation()`'s raw report (e.g. tests)
+   * see unchanged behavior.
+   */
+  autoResolveConflicts?: boolean;
 }
 
 /**
@@ -59,9 +69,11 @@ export class TrafficManager {
   private readonly aircraft: ManagedAircraft[] = [];
   private elapsedSec = 0;
   readonly minSeparationNm: number;
+  readonly autoResolveConflicts: boolean;
 
   constructor(options: TrafficManagerOptions = {}) {
     this.minSeparationNm = options.minSeparationNm ?? 3;
+    this.autoResolveConflicts = options.autoResolveConflicts ?? false;
   }
 
   /** Register a new aircraft to be spawned at its configured offset. */
@@ -114,9 +126,30 @@ export class TrafficManager {
         if (this.elapsedSec >= a.departureOffsetSec) a.spawned = true;
         else continue;
       }
-      if (a.navigator.getPhase() === 'complete') continue;
+      if (a.navigator.getPhase() === 'complete' || a.navigator.getPhase() === 'diverted') continue;
       const command = a.navigator.update(a.state, dt);
       a.state = integrate(a.id, a.state, command);
+    }
+    if (this.autoResolveConflicts) this.resolveConflicts();
+  }
+
+  /**
+   * Act on `checkSeparation()`'s report: for each violating pair, send the
+   * trailing aircraft (less `distanceTraveledNm`) into a one-lap hold at
+   * its current heading/altitude unless it's already holding. This is a
+   * deliberately simple, debuggable conflict-resolution rule -- real
+   * lateral/vertical separation and vectoring is future work once the sim
+   * provides actual 3D positions (see AUDIT.md), but it proves the traffic
+   * manager can genuinely *act* on a detected conflict, not just report it.
+   */
+  private resolveConflicts(): void {
+    for (const violation of this.checkSeparation()) {
+      const a = this.aircraft.find((x) => x.id === violation.aId);
+      const b = this.aircraft.find((x) => x.id === violation.bId);
+      if (!a || !b) continue;
+      const trailing = a.state.distanceTraveledNm <= b.state.distanceTraveledNm ? a : b;
+      if (trailing.navigator.getPhase() === 'hold') continue;
+      trailing.navigator.requestHold({ inboundCourseDeg: trailing.state.headingDeg }, trailing.state);
     }
   }
 

@@ -111,3 +111,31 @@ describe('TrafficManager elapsed time', () => {
     expect(mgr.getElapsedSec()).toBe(15);
   });
 });
+
+describe('TrafficManager conflict resolution', () => {
+  it('does not act on violations when autoResolveConflicts is off (default)', () => {
+    const mgr = new TrafficManager({ minSeparationNm: 3 });
+    mgr.spawn({ id: 'AC1', plan: samplePlan, departureOffsetSec: 0 });
+    mgr.spawn({ id: 'AC2', plan: samplePlan, departureOffsetSec: 1 });
+    for (let i = 0; i < 10; i++) mgr.update(1, simplePlant);
+    expect(mgr.checkSeparation().length).toBeGreaterThan(0);
+    expect(mgr.allAircraft().some((a) => a.phase === 'hold')).toBe(false);
+  });
+
+  it('sends the trailing aircraft into a hold when autoResolveConflicts is on', () => {
+    const mgr = new TrafficManager({ minSeparationNm: 3, autoResolveConflicts: true });
+    mgr.spawn({ id: 'AC1', plan: samplePlan, departureOffsetSec: 0 });
+    mgr.spawn({ id: 'AC2', plan: samplePlan, departureOffsetSec: 1 });
+    let sawHold = false;
+    for (let i = 0; i < 20; i++) {
+      mgr.update(1, simplePlant);
+      if (mgr.allAircraft().some((a) => a.phase === 'hold')) sawHold = true;
+    }
+    expect(sawHold).toBe(true);
+    // Exactly the trailing aircraft (less distance traveled) gets held, not the lead.
+    const ac1 = mgr.allAircraft().find((a) => a.id === 'AC1')!;
+    const ac2 = mgr.allAircraft().find((a) => a.id === 'AC2')!;
+    const trailing = ac1.state.distanceTraveledNm <= ac2.state.distanceTraveledNm ? ac1 : ac2;
+    expect(trailing.phase).toBe('hold');
+  });
+});

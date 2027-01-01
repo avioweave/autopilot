@@ -170,6 +170,64 @@ var GlideslopeHold = class {
     return { bankDeg: bank, verticalSpeedFpm: verticalSpeed, captured };
   }
 };
+var HoldingPatternHold = class {
+  inboundCourseDeg;
+  outboundCourseDeg;
+  turnDirection;
+  legDurationSec;
+  maxBankDeg;
+  turnCompleteToleranceDeg;
+  // A hold always begins by turning away from the fix onto the outbound leg.
+  leg = "outboundTurn";
+  legElapsedSec = 0;
+  lapsCompleted = 0;
+  constructor(options) {
+    this.inboundCourseDeg = (options.inboundCourseDeg % 360 + 360) % 360;
+    this.outboundCourseDeg = (this.inboundCourseDeg + 180) % 360;
+    this.turnDirection = options.turnDirection ?? "right";
+    this.legDurationSec = options.legDurationSec ?? 60;
+    this.maxBankDeg = options.maxBankDeg ?? 25;
+    this.turnCompleteToleranceDeg = options.turnCompleteToleranceDeg ?? 3;
+  }
+  reset() {
+    this.leg = "outboundTurn";
+    this.legElapsedSec = 0;
+    this.lapsCompleted = 0;
+  }
+  getLeg() {
+    return this.leg;
+  }
+  getLapsCompleted() {
+    return this.lapsCompleted;
+  }
+  /** Degrees still to turn in `turnDirection` to reach `targetHeadingDeg`. */
+  remainingTurnDeg(currentHeadingDeg, targetHeadingDeg) {
+    const cur = (currentHeadingDeg % 360 + 360) % 360;
+    const tgt = (targetHeadingDeg % 360 + 360) % 360;
+    return this.turnDirection === "right" ? (tgt - cur + 360) % 360 : (cur - tgt + 360) % 360;
+  }
+  update(currentHeadingDeg, dt) {
+    const sign = this.turnDirection === "right" ? 1 : -1;
+    if (this.leg === "outboundTurn" || this.leg === "inboundTurn") {
+      const target = this.leg === "outboundTurn" ? this.outboundCourseDeg : this.inboundCourseDeg;
+      const remaining = this.remainingTurnDeg(currentHeadingDeg, target);
+      if (remaining <= this.turnCompleteToleranceDeg) {
+        this.leg = this.leg === "outboundTurn" ? "outbound" : "inbound";
+        this.legElapsedSec = 0;
+        if (this.leg === "inbound") this.lapsCompleted += 1;
+        return { bankDeg: 0, leg: this.leg, lapsCompleted: this.lapsCompleted };
+      }
+      const bank = sign * clamp(Math.max(remaining * 1.5, 8), 0, this.maxBankDeg);
+      return { bankDeg: bank, leg: this.leg, lapsCompleted: this.lapsCompleted };
+    }
+    this.legElapsedSec += dt;
+    if (this.legElapsedSec >= this.legDurationSec) {
+      this.leg = this.leg === "outbound" ? "inboundTurn" : "outboundTurn";
+      this.legElapsedSec = 0;
+    }
+    return { bankDeg: 0, leg: this.leg, lapsCompleted: this.lapsCompleted };
+  }
+};
 
 export {
   PidController,
@@ -178,6 +236,7 @@ export {
   HeadingHold,
   AltitudeHold,
   AirspeedHold,
-  GlideslopeHold
+  GlideslopeHold,
+  HoldingPatternHold
 };
-//# sourceMappingURL=chunk-WAVBLX65.js.map
+//# sourceMappingURL=chunk-JSWHK6FB.js.map

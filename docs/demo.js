@@ -43,7 +43,13 @@ function integrate(_id, state, command) {
 }
 
 function freshManager() {
-  const mgr = new TrafficManager({ minSeparationNm: 3 });
+  // autoResolveConflicts: true -- this isn't just a visual twin of two
+  // planes flying a pattern, it's the real TrafficManager.resolveConflicts()
+  // logic. AW2 departs close enough behind AW1 (real separation minimum is
+  // minSeparationNm=3) that it WILL trip a same-route conflict partway
+  // through the route; watch for it to peel into a holding racetrack
+  // (phase 'hold') until separation is restored, then resume its own plan.
+  const mgr = new TrafficManager({ minSeparationNm: 3, autoResolveConflicts: true });
   mgr.spawn({
     id: 'AW1',
     plan: PLAN,
@@ -53,10 +59,28 @@ function freshManager() {
   mgr.spawn({
     id: 'AW2',
     plan: PLAN,
-    departureOffsetSec: 900,
+    departureOffsetSec: 150,
     initialState: { localizerDeviationDeg: -5, glideslopeDeviationDeg: 3.5 },
   });
   return mgr;
+}
+
+/**
+ * Force the first currently-established aircraft to miss its approach, by
+ * kicking its localizer/glideslope deviation far off the beam AND fast-
+ * forwarding it right up to the final-approach distance threshold -- the
+ * same Navigator code path a real bad intercept or last-second wind gust
+ * would trigger, timed so there's no runway left to self-correct before
+ * the distance check fires. Demonstrates the missed-approach -> climb ->
+ * hold -> retry sequence (src/navigator.ts 'missed-approach'/'hold'
+ * phases) live.
+ */
+function forceGoAround() {
+  const approaching = manager.activeAircraft().find((a) => a.phase === 'approach');
+  if (!approaching) return;
+  approaching.state.localizerDeviationDeg = 20;
+  approaching.state.glideslopeDeviationDeg = 20;
+  approaching.state.distanceTraveledNm = Math.max(approaching.state.distanceTraveledNm, TOTAL_ROUTE_NM + 5 - 0.05);
 }
 
 // ---------------------------------------------------------------------------
@@ -155,6 +179,7 @@ const timeScaleOut = $('timeScaleOut');
 const traceToggle = $('traceToggle');
 const followToggle = $('followToggle');
 const restartBtn = $('restartBtn');
+const goAroundBtn = $('goAroundBtn');
 
 let manager = freshManager();
 let lastFrameMs = performance.now();
@@ -245,6 +270,7 @@ restartBtn.addEventListener('click', () => {
   traces.AW1.length = 0;
   traces.AW2.length = 0;
 });
+if (goAroundBtn) goAroundBtn.addEventListener('click', forceGoAround);
 
 resize();
 requestAnimationFrame((t) => {
@@ -257,4 +283,5 @@ window.demo = {
   getManager: () => manager,
   getAllAircraft: () => manager.allAircraft(),
   stepSimSeconds: (sec) => stepSim(sec),
+  forceGoAround,
 };

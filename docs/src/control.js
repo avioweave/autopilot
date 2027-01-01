@@ -3,15 +3,17 @@ import {
   AltitudeHold,
   GlideslopeHold,
   HeadingHold,
+  HoldingPatternHold,
   PidController,
   clamp,
   wrapHeadingErrorDeg
-} from "./chunk-WAVBLX65.js";
+} from "./chunk-JSWHK6FB.js";
 export {
   AirspeedHold,
   AltitudeHold,
   GlideslopeHold,
   HeadingHold,
+  HoldingPatternHold,
   PidController,
   clamp,
   wrapHeadingErrorDeg

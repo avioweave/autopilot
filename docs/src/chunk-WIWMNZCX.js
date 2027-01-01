@@ -1,14 +1,16 @@
 import {
   Navigator
-} from "./chunk-I4KVZN3Y.js";
+} from "./chunk-TPAUWFFD.js";
 
 // src/traffic.ts
 var TrafficManager = class {
   aircraft = [];
   elapsedSec = 0;
   minSeparationNm;
+  autoResolveConflicts;
   constructor(options = {}) {
     this.minSeparationNm = options.minSeparationNm ?? 3;
+    this.autoResolveConflicts = options.autoResolveConflicts ?? false;
   }
   /** Register a new aircraft to be spawned at its configured offset. */
   spawn(spec) {
@@ -55,9 +57,29 @@ var TrafficManager = class {
         if (this.elapsedSec >= a.departureOffsetSec) a.spawned = true;
         else continue;
       }
-      if (a.navigator.getPhase() === "complete") continue;
+      if (a.navigator.getPhase() === "complete" || a.navigator.getPhase() === "diverted") continue;
       const command = a.navigator.update(a.state, dt);
       a.state = integrate(a.id, a.state, command);
+    }
+    if (this.autoResolveConflicts) this.resolveConflicts();
+  }
+  /**
+   * Act on `checkSeparation()`'s report: for each violating pair, send the
+   * trailing aircraft (less `distanceTraveledNm`) into a one-lap hold at
+   * its current heading/altitude unless it's already holding. This is a
+   * deliberately simple, debuggable conflict-resolution rule -- real
+   * lateral/vertical separation and vectoring is future work once the sim
+   * provides actual 3D positions (see AUDIT.md), but it proves the traffic
+   * manager can genuinely *act* on a detected conflict, not just report it.
+   */
+  resolveConflicts() {
+    for (const violation of this.checkSeparation()) {
+      const a = this.aircraft.find((x) => x.id === violation.aId);
+      const b = this.aircraft.find((x) => x.id === violation.bId);
+      if (!a || !b) continue;
+      const trailing = a.state.distanceTraveledNm <= b.state.distanceTraveledNm ? a : b;
+      if (trailing.navigator.getPhase() === "hold") continue;
+      trailing.navigator.requestHold({ inboundCourseDeg: trailing.state.headingDeg }, trailing.state);
     }
   }
   /**
@@ -93,4 +115,4 @@ var TrafficManager = class {
 export {
   TrafficManager
 };
-//# sourceMappingURL=chunk-PJRCFIO2.js.map
+//# sourceMappingURL=chunk-WIWMNZCX.js.map

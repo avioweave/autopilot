@@ -47,15 +47,28 @@ the org already has real cockpit/instrument-panel work to ground it in.
 v1 shipped 2026-12-31: `src/control.ts` (PID heading/altitude/airspeed hold + ILS glideslope/
 localizer intercept, with anti-windup), `src/navigator.ts` (phase sequencer: climb -> cruise ->
 descend -> approach -> complete) and `src/traffic.ts` (spawn/stagger multiple AI aircraft +
-basic same-route separation check) are real, tested TypeScript, not a scaffold. `src/residual.ts`
-is the documented extension point from (4) above — it throws on use and is NOT implemented; it's
-blocked on `avioweave/minds` landing first. See `avioweave/avioweave` tracker.
+basic same-route separation check) are real, tested TypeScript, not a scaffold.
+
+2027-01-01 audit landed two genuine gaps the v1 scope had claimed but not built, plus real
+(not just reported) traffic conflict resolution — see `AUDIT.md` for the full writeup:
+- `src/control.ts`: `HoldingPatternHold` — a classical racetrack holding pattern.
+- `src/navigator.ts`: `requestHold()` (ATC-directed holds at any phase) and a `missed-approach`
+  /`hold`/`diverted` sequence when the approach isn't captured by the final-approach threshold
+  (with `maxApproachAttempts` retries before giving up).
+- `src/traffic.ts`: `TrafficManagerOptions.autoResolveConflicts` — a detected same-route
+  separation violation now actually commands the trailing aircraft into a hold, not just a
+  report.
+
+`src/residual.ts` is still the documented extension point from (4) above — it throws on use and
+is NOT implemented; it's blocked on `avioweave/minds` landing first. See `avioweave/avioweave`
+tracker.
 
 ## Install / build / test
 
 ```sh
 npm install
-npm test          # vitest — unit tests proving PID convergence/stability + phase sequencing
+npm test          # vitest — unit tests proving PID/hold convergence, phase sequencing, missed
+                  # approaches, ATC holds and traffic conflict resolution (50 tests)
 npm run typecheck  # tsc --noEmit
 npm run build      # tsup -> dist/ (ESM + CJS + .d.ts), one entry per src/ module
 ```
@@ -93,7 +106,11 @@ caller (the real sim's flight physics, or a simple plant like the ones `src/*.te
 
 https://avioweave.github.io/autopilot/ — two AI aircraft fly a real climb/cruise/descend/ILS-
 approach pattern in three.js, driven every tick by the actual compiled `Navigator`/`TrafficManager`/
-hold-mode code (not a scripted animation). Source: `docs/index.html` + `docs/demo.js`.
+hold-mode code (not a scripted animation). The second aircraft departs close enough behind the
+first to trip `TrafficManager`'s real separation check (`autoResolveConflicts: true`) and fly a
+holding racetrack before resuming; a "Force go-around" button reliably drives the approaching
+aircraft through a real missed-approach -> hold -> retry -> land sequence. Source: `docs/index.html`
++ `docs/demo.js`.
 
 ### Updating the demo after a src/ change
 
