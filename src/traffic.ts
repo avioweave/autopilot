@@ -10,7 +10,13 @@
  * `AircraftInstance.phase` changes in the traffic snapshot).
  */
 
+import { getSphericalAngularDistance } from '@avioweave/geomath';
+
 import { Navigator, type AircraftState, type FlightPlan, type FlightPhase } from './navigator.ts';
+
+/** Mean Earth radius in nautical miles, for converting geomath's radian angular distances to nm. */
+const EARTH_RADIUS_NM = 3440.065;
+const DEGREES_TO_RADIANS = Math.PI / 180;
 
 export interface TrafficAircraftSpec {
   id: string;
@@ -34,6 +40,15 @@ export interface SeparationViolation {
   separationNm: number;
 }
 
+export interface LateralSeparationViolation {
+  aId: string;
+  bId: string;
+  /** Real great-circle surface distance between the two aircraft's `latDeg`/`lonDeg`, nautical miles (via `@avioweave/geomath`). */
+  lateralSeparationNm: number;
+  /** Absolute altitude difference, feet. */
+  verticalSeparationFt: number;
+}
+
 interface ManagedAircraft {
   id: string;
   navigator: Navigator;
@@ -55,6 +70,21 @@ export interface TrafficManagerOptions {
    * see unchanged behavior.
    */
   autoResolveConflicts?: boolean;
+  /**
+   * Minimum real great-circle lateral separation (nm) enforced between ANY
+   * two active aircraft (regardless of route identity) that both report
+   * `latDeg`/`lonDeg` -- unlike `minSeparationNm`'s same-route proxy, this
+   * is genuine position-based separation via `@avioweave/geomath`.
+   * Default 5nm (TCAS-proximate-traffic-alert-ish, not a real standard).
+   */
+  minLateralSeparationNm?: number;
+  /**
+   * Vertical separation (ft) below which two aircraft within
+   * `minLateralSeparationNm` of each other actually count as a 3D conflict
+   * (aircraft stacked 5000ft apart directly overhead are not a collision
+   * risk even at zero lateral separation). Default 1000ft.
+   */
+  minVerticalSeparationFt?: number;
 }
 
 /**
@@ -70,10 +100,14 @@ export class TrafficManager {
   private elapsedSec = 0;
   readonly minSeparationNm: number;
   readonly autoResolveConflicts: boolean;
+  readonly minLateralSeparationNm: number;
+  readonly minVerticalSeparationFt: number;
 
   constructor(options: TrafficManagerOptions = {}) {
     this.minSeparationNm = options.minSeparationNm ?? 3;
     this.autoResolveConflicts = options.autoResolveConflicts ?? false;
+    this.minLateralSeparationNm = options.minLateralSeparationNm ?? 5;
+    this.minVerticalSeparationFt = options.minVerticalSeparationFt ?? 1000;
   }
 
   /** Register a new aircraft to be spawned at its configured offset. */
@@ -151,6 +185,21 @@ export class TrafficManager {
       if (trailing.navigator.getPhase() === 'hold') continue;
       trailing.navigator.requestHold({ inboundCourseDeg: trailing.state.headingDeg }, trailing.state);
     }
+    for (const violation of this.checkLateralSeparation()) {
+      const a = this.aircraft.find((x) => x.id === violation.aId);
+      const b = this.aircraft.find((x) => x.id === violation.bId);
+      if (!a || !b) continue;
+      // Unlike the same-route case, there's no "trailing" aircraft when two
+      // routes cross -- pick deterministically (lower altitude holds, so
+      // the one already higher keeps its climb/descent profile undisturbed;
+      // ties broken by id so the choice is reproducible for tests).
+      const holder =
+        a.state.altitudeFt !== b.state.altitudeFt
+          ? (a.state.altitudeFt < b.state.altitudeFt ? a : b)
+          : (a.id <= b.id ? a : b);
+      if (holder.navigator.getPhase() === 'hold') continue;
+      holder.navigator.requestHold({ inboundCourseDeg: holder.state.headingDeg }, holder.state);
+    }
   }
 
   /**
@@ -181,5 +230,48 @@ export class TrafficManager {
 
   getElapsedSec(): number {
     return this.elapsedSec;
+  }
+
+  /**
+   * Real 3D-proximity conflict check: flags any pair of currently-active
+   * aircraft (regardless of route/plan identity) whose REAL positions
+   * (`latDeg`/`lonDeg`) are within `minLateralSeparationNm` great-circle
+   * distance AND within `minVerticalSeparationFt` altitude of each other.
+   *
+   * This is the real lateral/vertical collision-avoidance check the
+   * along-route `checkSeparation()` proxy above explicitly could not do
+   * (it only ever compared aircraft sharing the exact same `FlightPlan`
+   * object). It uses `@avioweave/geomath`'s `getSphericalAngularDistance`
+   * for the actual great-circle surface distance between two lat/lon
+   * points, converted from radians to nautical miles via the mean Earth
+   * radius -- the same primitive geomath's own README flagged as having
+   * "no current AvioWeave repo consumer" for this exact use case.
+   *
+   * Aircraft with no `latDeg`/`lonDeg` set (the majority of this repo's
+   * own existing tests, which only model 1D `distanceTraveledNm`) are
+   * silently skipped -- this is an additive check, not a replacement for
+   * `checkSeparation()`.
+   */
+  checkLateralSeparation(): LateralSeparationViolation[] {
+    const active = this.aircraft.filter(
+      (a) => a.spawned && a.navigator.getPhase() !== 'complete' && a.state.latDeg !== undefined && a.state.lonDeg !== undefined,
+    );
+    const violations: LateralSeparationViolation[] = [];
+    for (let i = 0; i < active.length; i++) {
+      for (let j = i + 1; j < active.length; j++) {
+        const a = active[i]!;
+        const b = active[j]!;
+        const angularDistanceRad = getSphericalAngularDistance(
+          { latitudeRadians: a.state.latDeg! * DEGREES_TO_RADIANS, longitudeRadians: a.state.lonDeg! * DEGREES_TO_RADIANS },
+          { latitudeRadians: b.state.latDeg! * DEGREES_TO_RADIANS, longitudeRadians: b.state.lonDeg! * DEGREES_TO_RADIANS },
+        );
+        const lateralSeparationNm = angularDistanceRad * EARTH_RADIUS_NM;
+        const verticalSeparationFt = Math.abs(a.state.altitudeFt - b.state.altitudeFt);
+        if (lateralSeparationNm < this.minLateralSeparationNm && verticalSeparationFt < this.minVerticalSeparationFt) {
+          violations.push({ aId: a.id, bId: b.id, lateralSeparationNm, verticalSeparationFt });
+        }
+      }
+    }
+    return violations;
   }
 }

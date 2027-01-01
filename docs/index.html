@@ -33,6 +33,7 @@
       <legend>Simulation</legend>
       <label class="row"><button type="button" id="restartBtn">Restart pattern</button></label>
       <label class="row"><button type="button" id="goAroundBtn">Force go-around</button></label>
+      <label class="row"><button type="button" id="lateralConflictBtn">Force real lateral conflict</button></label>
       <label>Time scale <input type="range" id="timeScale" min="1" max="20" step="1" value="6"> <span id="timeScaleOut"></span>x</label>
       <label class="row"><input type="checkbox" id="traceToggle" checked> <span>Show flown path</span></label>
       <label class="row"><input type="checkbox" id="followToggle" checked> <span>Camera follows aircraft</span></label>
@@ -48,7 +49,12 @@
         genuine conflict *resolution*, not just a detection report. "Force go-around" kicks the
         currently-established aircraft's localizer/glideslope deviation off the beam to trigger a real
         missed approach: climb on the missed-approach course, hold over the fix, then re-attempt the
-        approach (or divert, after <code>maxApproachAttempts</code> misses).</p>
+        approach (or divert, after <code>maxApproachAttempts</code> misses). Each aircraft also carries a real
+        lat/lon (projected east from a fixed reference point) fed into <code>TrafficManager.checkLateralSeparation()</code>,
+        which calls <a href="https://github.com/avioweave/geomath"><code>@avioweave/geomath</code></a>'s real
+        great-circle distance for genuine 3D (lateral + vertical) proximity -- not just the same-route
+        distance proxy above. "Force real lateral conflict" snaps AW2 onto AW1's real position/altitude to
+        trigger it live.</p>
     </fieldset>
     <fieldset class="grp">
       <legend>Telemetry</legend>

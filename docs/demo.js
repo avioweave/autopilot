@@ -9,6 +9,19 @@ import { TrafficManager } from './src/traffic.js';
 const NM_SCALE = 8; // meters per nm (compressed so the whole route fits on screen)
 const FT_SCALE = 0.02; // meters per foot of altitude (exaggerated for visibility)
 
+// Real-world reference point (Front Royal, VA area) aircraft positions are
+// projected from, so the demo feeds genuine lat/lon into
+// TrafficManager.checkLateralSeparation() (@avioweave/geomath's
+// getSphericalAngularDistance under the hood) instead of a decoy value.
+// Flying due east (heading 090) only advances longitude; this is a
+// deliberate flat demo simplification (real heading changes, e.g. during a
+// hold's turns, are NOT reflected in lat/lon here) -- good enough to prove
+// the real geomath-backed separation check fires on real positions.
+const BASE_LAT_DEG = 38.9;
+const BASE_LON_DEG = -78.2;
+const NM_PER_DEG_LAT = 60;
+const NM_PER_DEG_LON_AT_BASE = NM_PER_DEG_LAT * Math.cos((BASE_LAT_DEG * Math.PI) / 180);
+
 // ---------------------------------------------------------------------------
 // Flight plan: climb out on RW09 heading, cruise, descend, then an ILS
 // approach back to the runway threshold. Two aircraft share the route,
@@ -39,6 +52,10 @@ function integrate(_id, state, command) {
   }
   next.airspeedKt = Math.max(0, state.airspeedKt + ((command.throttle * 170 - state.airspeedKt) / 8) * dt);
   next.distanceTraveledNm = state.distanceTraveledNm + (next.airspeedKt / 3600) * dt;
+  // Real lat/lon, projected east from the base reference point -- fed into
+  // TrafficManager.checkLateralSeparation()'s real geomath-backed check.
+  next.latDeg = BASE_LAT_DEG;
+  next.lonDeg = BASE_LON_DEG + next.distanceTraveledNm / NM_PER_DEG_LON_AT_BASE;
   return next;
 }
 
@@ -49,18 +66,23 @@ function freshManager() {
   // minSeparationNm=3) that it WILL trip a same-route conflict partway
   // through the route; watch for it to peel into a holding racetrack
   // (phase 'hold') until separation is restored, then resume its own plan.
-  const mgr = new TrafficManager({ minSeparationNm: 3, autoResolveConflicts: true });
+  const mgr = new TrafficManager({
+    minSeparationNm: 3,
+    minLateralSeparationNm: 5,
+    minVerticalSeparationFt: 1000,
+    autoResolveConflicts: true,
+  });
   mgr.spawn({
     id: 'AW1',
     plan: PLAN,
     departureOffsetSec: 0,
-    initialState: { localizerDeviationDeg: 6, glideslopeDeviationDeg: 4 },
+    initialState: { localizerDeviationDeg: 6, glideslopeDeviationDeg: 4, latDeg: BASE_LAT_DEG, lonDeg: BASE_LON_DEG },
   });
   mgr.spawn({
     id: 'AW2',
     plan: PLAN,
     departureOffsetSec: 150,
-    initialState: { localizerDeviationDeg: -5, glideslopeDeviationDeg: 3.5 },
+    initialState: { localizerDeviationDeg: -5, glideslopeDeviationDeg: 3.5, latDeg: BASE_LAT_DEG, lonDeg: BASE_LON_DEG },
   });
   return mgr;
 }
@@ -81,6 +103,30 @@ function forceGoAround() {
   approaching.state.localizerDeviationDeg = 20;
   approaching.state.glideslopeDeviationDeg = 20;
   approaching.state.distanceTraveledNm = Math.max(approaching.state.distanceTraveledNm, TOTAL_ROUTE_NM + 5 - 0.05);
+}
+
+/**
+ * Force a REAL lateral/vertical conflict via actual lat/lon/altitude --
+ * the kind checkSeparation()'s along-route-distance proxy can never detect
+ * (it only compares aircraft on the exact same FlightPlan object at the
+ * same along-route distance). integrate() recomputes lat/lon from
+ * distanceTraveledNm every tick, so snapping latDeg/lonDeg directly would
+ * get overwritten on the very next tick before resolveConflicts() runs --
+ * instead this snaps AW2's distanceTraveledNm (and altitude) to match
+ * AW1's, which keeps their real computed positions together across
+ * several ticks (both are still moving, but at similar speed) long enough
+ * for the next tick's TrafficManager.checkLateralSeparation() (real
+ * great-circle distance via @avioweave/geomath's
+ * getSphericalAngularDistance) to report a genuine violation and
+ * autoResolveConflicts to send one of them into a hold -- demonstrating
+ * the actual wired-in geomath consumer, not a scripted twin.
+ */
+function forceLateralConflict() {
+  const aw1 = manager.allAircraft().find((a) => a.id === 'AW1');
+  const aw2 = manager.allAircraft().find((a) => a.id === 'AW2');
+  if (!aw1 || !aw2 || aw1.phase === 'pending' || aw2.phase === 'pending') return;
+  aw2.state.distanceTraveledNm = aw1.state.distanceTraveledNm;
+  aw2.state.altitudeFt = aw1.state.altitudeFt + 100;
 }
 
 // ---------------------------------------------------------------------------
@@ -180,6 +226,7 @@ const traceToggle = $('traceToggle');
 const followToggle = $('followToggle');
 const restartBtn = $('restartBtn');
 const goAroundBtn = $('goAroundBtn');
+const lateralConflictBtn = $('lateralConflictBtn');
 
 let manager = freshManager();
 let lastFrameMs = performance.now();
@@ -271,6 +318,7 @@ restartBtn.addEventListener('click', () => {
   traces.AW2.length = 0;
 });
 if (goAroundBtn) goAroundBtn.addEventListener('click', forceGoAround);
+if (lateralConflictBtn) lateralConflictBtn.addEventListener('click', forceLateralConflict);
 
 resize();
 requestAnimationFrame((t) => {
@@ -284,4 +332,6 @@ window.demo = {
   getAllAircraft: () => manager.allAircraft(),
   stepSimSeconds: (sec) => stepSim(sec),
   forceGoAround,
+  forceLateralConflict,
+  checkLateralSeparation: () => manager.checkLateralSeparation(),
 };

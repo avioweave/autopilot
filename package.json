@@ -48,7 +48,7 @@
   },
   "scripts": {
     "prepare": "npm run build",
-    "build": "tsup src/index.ts src/control.ts src/navigator.ts src/traffic.ts src/residual.ts --format esm,cjs --dts --clean --sourcemap",
+    "build": "tsup",
     "build:docs": "node scripts/build-docs.mjs",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
@@ -61,5 +61,8 @@
     "tsup": "^8.5.0",
     "typescript": "^5.9.3",
     "vitest": "^4.1.10"
+  },
+  "dependencies": {
+    "@avioweave/geomath": "git+https://github.com/avioweave/geomath.git#8f05310462d49c20fe417fedd1603e4d42adc825"
   }
 }

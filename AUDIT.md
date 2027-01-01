@@ -155,6 +155,89 @@ already says is out of scope for now.
   with the rest of the repo's distance-proxy model but is a known
   simplification worth replacing once real route geometry exists.
 
+## 2027-01-01 cross-audit addendum: real lateral/vertical collision avoidance (geomath wired in)
+
+The original audit above explicitly named "real lateral/vertical 3D collision avoidance" as out
+of scope, blocked on `geomath`/`pathfinding` providing real position data. A parallel cross-repo
+audit (geomath/charts/maps/astronomy) found that `avioweave/geomath` already shipped the exact
+primitive needed (`getSphericalAngularDistance`, a real great-circle distance between two lat/lon
+points) but had **zero consumers anywhere in the org** — its own README says so explicitly
+("No current AvioWeave repo has an immediate consumer for this"). Per the org's standing rule for
+an unconsumed shared library (wire in a real consumer rather than leaving it as a documented
+candidate), this repo now depends on it for real:
+
+- Added `@avioweave/geomath` as a real dependency (`git+https://github.com/avioweave/geomath.git`,
+  pinned to commit `8f05310`). Geomath ships raw, unbundled TypeScript with no `dist/` of its own
+  (`"main": "src/index.ts"`), so `tsconfig.json`'s existing `moduleResolution: "Bundler"` +
+  `allowImportingTsExtensions` already let Node/bundler consumers (and `tsc --noEmit`) resolve it
+  directly — but the `docs/` demo serves `dist/*.js` straight to the browser via a plain
+  `<script type="module">` with no bundler, which can't resolve a bare `@avioweave/geomath`
+  specifier at runtime. Added `tsup.config.ts` with `noExternal: ['@avioweave/geomath']` so it's
+  inlined into `dist/*.js` (geomath is tiny and zero-dependency, so this has no real downside) —
+  this was caught as a genuine live-demo bug during verification (see below), not assumed away.
+- `AircraftState` (`src/navigator.ts`) gained optional `latDeg`/`lonDeg` fields — additive, so
+  every existing test/consumer using only `distanceTraveledNm` is unaffected.
+- `TrafficManager.checkLateralSeparation()` (`src/traffic.ts`): flags any pair of active aircraft
+  (regardless of route/`FlightPlan` identity — the thing `checkSeparation()`'s proxy explicitly
+  could never do) whose real lat/lon are within `minLateralSeparationNm` (default 5nm, via
+  `getSphericalAngularDistance` converted from radians to nm) AND whose altitudes are within
+  `minVerticalSeparationFt` (default 1000ft) — a genuine 3D proximity check, not a 1D along-route
+  proxy. `resolveConflicts()` now also acts on these violations (sends the lower-altitude aircraft
+  into a hold; ties broken by id), same pattern as the existing same-route resolution.
+- Tests: `src/traffic.test.ts` `TrafficManager real lateral/vertical separation (geomath)` describe
+  block (5 new tests) — flags a real cross-route conflict, does not flag laterally-close-but-
+  vertically-separated or vertically-close-but-laterally-separated pairs, skips aircraft with no
+  position set, and proves `autoResolveConflicts` acts on a lateral conflict the same way it acts
+  on a same-route one. Test count: 55 (was 50).
+- Live demo (`docs/demo.js`/`docs/index.html`): both aircraft now carry a real lat/lon projected
+  east from a fixed reference point (documented simplification: heading changes during a hold
+  aren't reflected in lat/lon here). Added a "Force real lateral conflict" button
+  (`window.demo.forceLateralConflict()`) that snaps AW2's `distanceTraveledNm`/altitude to AW1's,
+  which keeps their computed positions together long enough for the next tick's real
+  `checkLateralSeparation()` to report a violation and `autoResolveConflicts` to send one into a
+  hold — verified live (see Verification below).
+
+### Verification (addendum)
+
+- `npm run typecheck` — clean (confirms geomath's raw-`.ts` import resolves under this repo's
+  existing `Bundler` moduleResolution).
+- `npm test` — 55/55 passing.
+- `npm run build` — clean; confirmed via `grep geomath dist/traffic.js` that the dependency is
+  fully inlined (no bare specifier left in the compiled output).
+- **Real bug caught by live verification, not assumed**: the first build attempt left a bare
+  `import "@avioweave/geomath"` in `dist/traffic.js` (tsup's default external-dependency
+  behavior), which loaded fine under Node/vitest (node_modules resolves it) but threw
+  `Failed to resolve module specifier "@avioweave/geomath"` in the actual browser demo — caught by
+  loading the live page in a real headless browser and checking console errors, not by unit tests
+  alone. Fixed with `tsup.config.ts`'s `noExternal`, rebuilt, and re-verified clean.
+- Live demo re-verified in a real headless browser after the fix: loaded
+  `http://127.0.0.1:<port>/docs/` over a local static server, confirmed `window.demo` initializes
+  with zero console errors, stepped 200 simulated seconds (both aircraft airborne), called the
+  real `window.demo.forceLateralConflict()` (both via the JS API and via a genuine UI button
+  click), and confirmed from actual runtime snapshots that `checkLateralSeparation()` reports a
+  real violation (`lateralSeparationNm: 0, verticalSeparationFt: ~60-90`) and that one aircraft
+  genuinely enters `phase: 'hold'` within the next few ticks — the real wired-in
+  `@avioweave/geomath` consumer working end-to-end, not a scripted twin.
+- Fixed a real, separate latent bug in `scripts/build-docs.mjs` found during this same
+  verification pass: it copied `dist/*.js`/`*.js.map` into `docs/src/` by name but never cleared
+  `docs/src/` first, so tsup's content-hashed shared-chunk filenames
+  (`chunk-<HASH>.js`) from a PREVIOUS build were left behind as orphaned dead files whenever a
+  rebuild happened to produce different chunk hashes (confirmed two genuinely stale chunk files —
+  `chunk-TPAUWFFD.js`, `chunk-WIWMNZCX.js` — were still sitting in `docs/src/` from before this
+  session's changes, unreferenced by any current `docs/src/*.js`). Fixed by clearing `docs/src/`
+  before every copy; re-ran and confirmed the stale files are now actually deleted.
+
+## Open question for Lewis
+
+- `@avioweave/geomath`'s git dependency resolves over `git+https://...` in `package.json`, but in
+  this environment `npm install` actually negotiated it over SSH (`git+ssh://git@github.com/...`
+  in the resulting `package-lock.json`) rather than pure HTTPS. That worked here (this environment
+  has working GitHub SSH access), but a genuinely fresh clone/CI environment with no SSH key
+  configured for GitHub could fail where an HTTPS-only resolution wouldn't. Worth deciding whether
+  this org wants a lockfile-pinned HTTPS tarball URL instead of a bare git dependency for
+  `geomath`-style raw-source packages, or whether SSH-only is an acceptable standing assumption
+  for this org's CI/dev environments. Not fixed here since it's a policy call, not a bug.
+
 ## Verification
 
 - `npm run typecheck` — clean.

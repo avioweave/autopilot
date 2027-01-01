@@ -73,6 +73,17 @@ export interface AircraftState {
   /** Only meaningful once in the 'approach' phase. */
   localizerDeviationDeg?: number;
   glideslopeDeviationDeg?: number;
+  /**
+   * Real ground-track position, decimal degrees (WGS84-ish, no datum
+   * correction attempted here). Optional -- most of this repo's own tests
+   * never set it and keep using `distanceTraveledNm` as a same-route-only
+   * proxy. When both aircraft in a pair have these set, `TrafficManager`
+   * can check real lateral separation via `@avioweave/geomath`'s
+   * great-circle distance instead of the along-route proxy, which works
+   * across *different* routes too (the along-route proxy never could).
+   */
+  latDeg?: number;
+  lonDeg?: number;
 }
 
 export interface NavigatorCommand {

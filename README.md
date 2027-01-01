@@ -59,6 +59,11 @@ basic same-route separation check) are real, tested TypeScript, not a scaffold.
   separation violation now actually commands the trailing aircraft into a hold, not just a
   report.
 
+2027-01-01 cross-audit: `TrafficManager` now also depends on `@avioweave/geomath` for REAL
+lateral/vertical separation (`checkLateralSeparation()`), not just the same-route distance proxy
+above. This closes the gap the first 2027-01-01 audit explicitly flagged as blocked on
+`geomath`/`pathfinding` providing real position math — see `AUDIT.md` for the details.
+
 `src/residual.ts` is still the documented extension point from (4) above — it throws on use and
 is NOT implemented; it's blocked on `avioweave/minds` landing first. See `avioweave/avioweave`
 tracker.
@@ -68,7 +73,8 @@ tracker.
 ```sh
 npm install
 npm test          # vitest — unit tests proving PID/hold convergence, phase sequencing, missed
-                  # approaches, ATC holds and traffic conflict resolution (50 tests)
+                  # approaches, ATC holds, traffic conflict resolution and real
+                  # geomath-backed lateral/vertical separation (55 tests)
 npm run typecheck  # tsc --noEmit
 npm run build      # tsup -> dist/ (ESM + CJS + .d.ts), one entry per src/ module
 ```
@@ -109,16 +115,25 @@ approach pattern in three.js, driven every tick by the actual compiled `Navigato
 hold-mode code (not a scripted animation). The second aircraft departs close enough behind the
 first to trip `TrafficManager`'s real separation check (`autoResolveConflicts: true`) and fly a
 holding racetrack before resuming; a "Force go-around" button reliably drives the approaching
-aircraft through a real missed-approach -> hold -> retry -> land sequence. Source: `docs/index.html`
-+ `docs/demo.js`.
+aircraft through a real missed-approach -> hold -> retry -> land sequence. Each aircraft also
+carries a real lat/lon, fed into `TrafficManager.checkLateralSeparation()` (real great-circle
+distance via `@avioweave/geomath`'s `getSphericalAngularDistance`); a "Force real lateral
+conflict" button snaps the two aircraft onto (nearly) the same real position/altitude to trigger
+it live. Source: `docs/index.html` + `docs/demo.js`.
 
 ### Updating the demo after a src/ change
 
-The demo imports a built copy of the library (plain ESM, no bundler needed for GitHub Pages):
+The demo imports a built copy of the library (plain ESM, no bundler needed for GitHub Pages).
+`@avioweave/geomath` is a raw-TypeScript-only package with no build/dist of its own, so
+`tsup.config.ts` sets `noExternal: ['@avioweave/geomath']` to inline it into this package's own
+`dist/*.js` — otherwise the browser demo (a plain `<script type="module">`, no bundler, only an
+import map for `three`) would fail to resolve the bare `@avioweave/geomath` specifier at runtime
+(Node/bundler consumers don't hit this, since they have `node_modules` to fall back to):
 
 ```sh
 npm run build
-cp dist/*.js dist/*.js.map docs/src/
+npm run build:docs   # copies dist/*.{js,js.map} into docs/src/ (never hand-copy -- it also
+                      # removes stale chunk files a previous build left behind)
 ```
 
 `docs/vendor/three.module.min.js` is vendored three.js (same copy used by sibling repos'
